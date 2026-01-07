@@ -1,0 +1,290 @@
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { FileText, Scale, ArrowRight, RotateCcw, Download } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/hooks/use-toast";
+import { FileUpload } from "@/components/file-upload";
+import { TextInputPanel } from "@/components/text-input-panel";
+import { RedlineViewer } from "@/components/redline-viewer";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { apiRequest } from "@/lib/queryClient";
+import type { ComparisonResult } from "@shared/schema";
+
+export default function Home() {
+  const { toast } = useToast();
+  const [originalText, setOriginalText] = useState("");
+  const [proposedText, setProposedText] = useState("");
+  const [proposedFilename, setProposedFilename] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [activeTab, setActiveTab] = useState("input");
+  const [comparisonResult, setComparisonResult] = useState<ComparisonResult | null>(null);
+
+  const compareMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", "/api/compare", {
+        originalText,
+        proposedText,
+      });
+      const result = await response.json();
+      
+      // Check if response indicates an error
+      if (result.success === false || result.error) {
+        throw new Error(result.error || "Failed to compare documents");
+      }
+      
+      // Validate that we have the expected diff data
+      if (!result.diff || !Array.isArray(result.diff)) {
+        throw new Error("Invalid response from server");
+      }
+      
+      return result as ComparisonResult;
+    },
+    onSuccess: (data) => {
+      setComparisonResult(data);
+      setActiveTab("result");
+      toast({
+        title: "Comparison complete",
+        description: `Found ${data.addedCount} additions and ${data.removedCount} deletions`,
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Comparison failed",
+        description: error.message || "Unable to compare documents",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleTextExtracted = (text: string, filename: string) => {
+    setProposedText(text);
+    setProposedFilename(filename);
+    toast({
+      title: "Document processed",
+      description: `Successfully extracted text from ${filename}`,
+    });
+  };
+
+  const handleCompare = () => {
+    if (!originalText.trim()) {
+      toast({
+        title: "Missing original text",
+        description: "Please enter the current statute text",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (!proposedText.trim()) {
+      toast({
+        title: "Missing proposed text",
+        description: "Please upload or paste the proposed legislative changes",
+        variant: "destructive",
+      });
+      return;
+    }
+    compareMutation.mutate();
+  };
+
+  const handleReset = () => {
+    setOriginalText("");
+    setProposedText("");
+    setProposedFilename(null);
+    setComparisonResult(null);
+    setActiveTab("input");
+  };
+
+  const handleDownload = () => {
+    if (!comparisonResult) return;
+
+    let content = "LEGISLATIVE REDLINE COMPARISON\n";
+    content += "================================\n\n";
+    content += `Additions: ${comparisonResult.addedCount}\n`;
+    content += `Deletions: ${comparisonResult.removedCount}\n\n`;
+    content += "REDLINED TEXT:\n";
+    content += "--------------\n\n";
+
+    comparisonResult.diff.forEach((segment) => {
+      if (segment.removed) {
+        content += `[-${segment.value}-]`;
+      } else if (segment.added) {
+        content += `[+${segment.value}+]`;
+      } else {
+        content += segment.value;
+      }
+    });
+
+    const blob = new Blob([content], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "redline-comparison.txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    toast({
+      title: "Download started",
+      description: "Your redline comparison has been downloaded",
+    });
+  };
+
+  const canCompare = originalText.trim() && proposedText.trim();
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="sticky top-0 z-50 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+        <div className="container mx-auto px-4 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-primary flex items-center justify-center">
+              <Scale className="w-5 h-5 text-primary-foreground" />
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold leading-none">Legislative Redliner</h1>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Compare and redline statute changes
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {comparisonResult && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleReset}
+                  data-testid="button-reset"
+                >
+                  <RotateCcw className="w-4 h-4 mr-2" />
+                  New Comparison
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleDownload}
+                  data-testid="button-download"
+                >
+                  <Download className="w-4 h-4 mr-2" />
+                  Download
+                </Button>
+              </>
+            )}
+            <ThemeToggle />
+          </div>
+        </div>
+      </header>
+
+      <main className="container mx-auto px-4 py-8">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <TabsList>
+              <TabsTrigger value="input" data-testid="tab-input">
+                <FileText className="w-4 h-4 mr-2" />
+                Input Documents
+              </TabsTrigger>
+              <TabsTrigger
+                value="result"
+                disabled={!comparisonResult}
+                data-testid="tab-result"
+              >
+                <Scale className="w-4 h-4 mr-2" />
+                Redline Result
+              </TabsTrigger>
+            </TabsList>
+
+            {activeTab === "input" && (
+              <Button
+                onClick={handleCompare}
+                disabled={!canCompare || compareMutation.isPending}
+                className="gap-2"
+                data-testid="button-compare"
+              >
+                {compareMutation.isPending ? (
+                  <>Processing...</>
+                ) : (
+                  <>
+                    Generate Redline
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </Button>
+            )}
+          </div>
+
+          <TabsContent value="input" className="space-y-6 mt-0">
+            <div className="grid lg:grid-cols-2 gap-6">
+              <div className="space-y-4">
+                <TextInputPanel
+                  title="Current Statute"
+                  description="Paste the existing statutory text that will be modified"
+                  placeholder="Enter or paste the current statutory language here..."
+                  value={originalText}
+                  onChange={setOriginalText}
+                  testId="textarea-original"
+                />
+              </div>
+
+              <div className="space-y-4">
+                <Card className="mb-4">
+                  <CardContent className="p-4">
+                    <h3 className="text-sm font-medium mb-3">
+                      Upload Proposed Changes
+                    </h3>
+                    <FileUpload
+                      onTextExtracted={handleTextExtracted}
+                      isLoading={isUploading}
+                      setIsLoading={setIsUploading}
+                    />
+                  </CardContent>
+                </Card>
+
+                <TextInputPanel
+                  title="Proposed Text"
+                  description="Text extracted from uploaded document or paste manually"
+                  placeholder="Upload a document above or paste proposed legislative text here..."
+                  value={proposedText}
+                  onChange={setProposedText}
+                  badge={proposedFilename || undefined}
+                  testId="textarea-proposed"
+                />
+              </div>
+            </div>
+
+            {!originalText && !proposedText && (
+              <Card className="border-dashed">
+                <CardContent className="py-12 text-center">
+                  <div className="w-16 h-16 mx-auto rounded-full bg-muted flex items-center justify-center mb-4">
+                    <Scale className="w-8 h-8 text-muted-foreground" />
+                  </div>
+                  <h3 className="text-lg font-medium mb-2">
+                    Ready to Compare Legislative Text
+                  </h3>
+                  <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                    Enter the current statute on the left, then upload or paste the
+                    proposed changes on the right. Click "Generate Redline" to see a
+                    comparison with additions and deletions highlighted.
+                  </p>
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+
+          <TabsContent value="result" className="mt-0">
+            {comparisonResult && (
+              <div className="h-[calc(100vh-16rem)]">
+                <RedlineViewer
+                  diff={comparisonResult.diff}
+                  addedCount={comparisonResult.addedCount}
+                  removedCount={comparisonResult.removedCount}
+                />
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
+      </main>
+    </div>
+  );
+}

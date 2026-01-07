@@ -1,18 +1,52 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
-import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+export const documentSchema = z.object({
+  id: z.string(),
+  filename: z.string(),
+  originalText: z.string(),
+  uploadedAt: z.string(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+export type Document = z.infer<typeof documentSchema>;
+
+export const diffSegmentSchema = z.object({
+  value: z.string(),
+  added: z.boolean().optional(),
+  removed: z.boolean().optional(),
 });
 
+export type DiffSegment = z.infer<typeof diffSegmentSchema>;
+
+export const comparisonResultSchema = z.object({
+  originalText: z.string(),
+  proposedText: z.string(),
+  diff: z.array(diffSegmentSchema),
+  addedCount: z.number(),
+  removedCount: z.number(),
+});
+
+export type ComparisonResult = z.infer<typeof comparisonResultSchema>;
+
+export const uploadResponseSchema = z.object({
+  success: z.boolean(),
+  text: z.string().optional(),
+  error: z.string().optional(),
+  filename: z.string().optional(),
+});
+
+export type UploadResponse = z.infer<typeof uploadResponseSchema>;
+
+export const compareRequestSchema = z.object({
+  originalText: z.string().min(1, "Original statute text is required"),
+  proposedText: z.string().min(1, "Proposed text is required"),
+});
+
+export type CompareRequest = z.infer<typeof compareRequestSchema>;
+
+export const users = {} as any;
+export const insertUserSchema = z.object({
+  username: z.string(),
+  password: z.string(),
+});
 export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+export type User = { id: string; username: string; password: string };
