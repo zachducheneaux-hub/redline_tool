@@ -4,7 +4,7 @@ import multer from "multer";
 import * as Diff from "diff";
 import { createRequire } from "module";
 import * as cheerio from "cheerio";
-import { compareRequestSchema, uscLookupRequestSchema, type UscTitle, type UscTitlesResponse, type UscTitleContentsResponse } from "@shared/schema";
+import { compareRequestSchema, uscLookupRequestSchema, type UscTitle, type UscTitlesResponse, type UscTitleContentsResponse, type DetectedCitation } from "@shared/schema";
 import { log } from "./index";
 
 // Use createRequire for CommonJS modules in ESM context
@@ -52,6 +52,68 @@ async function extractTextFromDocx(buffer: Buffer): Promise<string> {
     log(`DOCX extraction error: ${error}`);
     throw new Error("Failed to extract text from Word document");
   }
+}
+
+// Extract U.S. Code citations from text using multiple patterns
+function extractCitations(text: string): DetectedCitation[] {
+  const citations: DetectedCitation[] = [];
+  const seen = new Set<string>();
+
+  // Pattern 1: "42 U.S.C. § 1983" or "42 USC § 1983" or "42 U.S.C. 1983"
+  const pattern1 = /\b(\d+[A-Za-z]?)\s*(?:U\.?S\.?C\.?|USC)\s*(?:§|sec(?:tion)?\.?)?\s*(\d+[A-Za-z0-9\-]*)/gi;
+  
+  // Pattern 2: "section 552 of title 5" or "Section 1983 of Title 42"
+  const pattern2 = /\bsection\s+(\d+[A-Za-z0-9\-]*)\s+of\s+title\s+(\d+[A-Za-z]?)/gi;
+  
+  // Pattern 3: "title 42, section 1983" or "Title 18 Section 1001"
+  const pattern3 = /\btitle\s+(\d+[A-Za-z]?),?\s*(?:§|section)?\s*(\d+[A-Za-z0-9\-]*)/gi;
+  
+  // Pattern 4: "amending 42 USC 1983" or "amends 26 U.S.C. 501"
+  const pattern4 = /\bamend(?:ing|s|ed)?\s+(\d+[A-Za-z]?)\s*(?:U\.?S\.?C\.?|USC)\s*(?:§|sec(?:tion)?\.?)?\s*(\d+[A-Za-z0-9\-]*)/gi;
+
+  const addCitation = (title: string, section: string, matchText: string, fullText: string, matchIndex: number) => {
+    const key = `${title}-${section}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    
+    // Get context (50 chars before and after)
+    const start = Math.max(0, matchIndex - 50);
+    const end = Math.min(fullText.length, matchIndex + matchText.length + 50);
+    const context = fullText.substring(start, end).replace(/\s+/g, ' ').trim();
+    
+    citations.push({
+      title: title.trim(),
+      section: section.trim(),
+      citation: `${title} U.S.C. § ${section}`,
+      context: context.length > 0 ? `...${context}...` : undefined,
+    });
+  };
+
+  // Execute all patterns
+  let match;
+  
+  // Pattern 1: title section format
+  while ((match = pattern1.exec(text)) !== null) {
+    addCitation(match[1], match[2], match[0], text, match.index);
+  }
+  
+  // Pattern 2: section of title format (note: reversed order)
+  while ((match = pattern2.exec(text)) !== null) {
+    addCitation(match[2], match[1], match[0], text, match.index);
+  }
+  
+  // Pattern 3: title, section format
+  while ((match = pattern3.exec(text)) !== null) {
+    addCitation(match[1], match[2], match[0], text, match.index);
+  }
+  
+  // Pattern 4: amending format
+  while ((match = pattern4.exec(text)) !== null) {
+    addCitation(match[1], match[2], match[0], text, match.index);
+  }
+
+  log(`Extracted ${citations.length} citations from text`);
+  return citations;
 }
 
 export async function registerRoutes(
@@ -107,10 +169,14 @@ export async function registerRoutes(
 
       log(`Extracted ${extractedText.length} characters from ${originalname}`);
 
+      // Extract any U.S. Code citations from the document
+      const citations = extractCitations(extractedText);
+
       return res.json({
         success: true,
         text: extractedText,
         filename: originalname,
+        citations: citations.length > 0 ? citations : undefined,
       });
     } catch (error: any) {
       log(`Upload error: ${error.message}`);
@@ -247,6 +313,140 @@ export async function registerRoutes(
       return res.status(500).json({
         success: false,
         error: error.message || "Failed to fetch statute",
+      });
+    }
+  });
+
+  // Batch U.S. Code lookup endpoint - fetch multiple sections at once
+  app.post("/api/uscode/batch-lookup", async (req, res) => {
+    try {
+      const { citations } = req.body as { citations: Array<{ title: string; section: string }> };
+      
+      if (!citations || !Array.isArray(citations) || citations.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Please provide an array of citations to look up",
+        });
+      }
+
+      if (citations.length > 10) {
+        return res.status(400).json({
+          success: false,
+          error: "Maximum 10 citations can be looked up at once",
+        });
+      }
+
+      log(`Batch looking up ${citations.length} citations...`);
+
+      const results: Array<{
+        title: string;
+        section: string;
+        citation: string;
+        text?: string;
+        error?: string;
+      }> = [];
+
+      // Fetch each citation (with some parallelism)
+      for (const cite of citations) {
+        const cleanTitle = cite.title.replace(/[^\d]/g, '');
+        const cleanSection = cite.section.trim();
+        
+        if (!cleanTitle || !cleanSection) {
+          results.push({
+            title: cite.title,
+            section: cite.section,
+            citation: `${cite.title} U.S.C. § ${cite.section}`,
+            error: "Invalid title or section number",
+          });
+          continue;
+        }
+
+        try {
+          const url = `https://www.law.cornell.edu/uscode/text/${cleanTitle}/${cleanSection}`;
+          const response = await fetch(url);
+          
+          if (!response.ok) {
+            results.push({
+              title: cleanTitle,
+              section: cleanSection,
+              citation: `${cleanTitle} U.S.C. § ${cleanSection}`,
+              error: response.status === 404 ? "Section not found" : `Fetch failed: ${response.status}`,
+            });
+            continue;
+          }
+
+          const html = await response.text();
+          const $ = cheerio.load(html);
+          
+          let statuteTitle = $('h1.title, #page_title').first().text().trim();
+          let statuteText = "";
+          
+          const textDiv = $('div.text').first();
+          if (textDiv.length) {
+            const sectionDiv = textDiv.find('.section').first();
+            if (sectionDiv.length) {
+              const clone = sectionDiv.clone();
+              clone.find('.sourceCredit').remove();
+              statuteText = clone.text().trim();
+            } else {
+              statuteText = textDiv.text().trim();
+            }
+          }
+          
+          statuteText = statuteText
+            .replace(/\n\s*\n\s*\n/g, '\n\n')
+            .replace(/[ \t]+/g, ' ')
+            .trim();
+
+          if (statuteText && statuteText.length >= 20) {
+            const fullText = statuteTitle 
+              ? `${statuteTitle}\n\n${statuteText}` 
+              : statuteText;
+            results.push({
+              title: cleanTitle,
+              section: cleanSection,
+              citation: `${cleanTitle} U.S.C. § ${cleanSection}`,
+              text: fullText,
+            });
+          } else {
+            results.push({
+              title: cleanTitle,
+              section: cleanSection,
+              citation: `${cleanTitle} U.S.C. § ${cleanSection}`,
+              error: "Could not extract text from section",
+            });
+          }
+        } catch (err: any) {
+          results.push({
+            title: cleanTitle,
+            section: cleanSection,
+            citation: `${cleanTitle} U.S.C. § ${cleanSection}`,
+            error: err.message || "Fetch failed",
+          });
+        }
+      }
+
+      const successful = results.filter(r => r.text).length;
+      log(`Batch lookup complete: ${successful}/${citations.length} successful`);
+
+      // Combine all successful texts into one
+      const combinedText = results
+        .filter(r => r.text)
+        .map(r => `=== ${r.citation} ===\n\n${r.text}`)
+        .join('\n\n---\n\n');
+
+      return res.json({
+        success: true,
+        results,
+        combinedText: combinedText || undefined,
+        successCount: successful,
+        failCount: citations.length - successful,
+      });
+    } catch (error: any) {
+      log(`Batch lookup error: ${error.message}`);
+      return res.status(500).json({
+        success: false,
+        error: error.message || "Failed to fetch statutes",
       });
     }
   });

@@ -27,11 +27,22 @@ export const comparisonResultSchema = z.object({
 
 export type ComparisonResult = z.infer<typeof comparisonResultSchema>;
 
+// Detected citation from uploaded document
+export const detectedCitationSchema = z.object({
+  title: z.string(),
+  section: z.string(),
+  citation: z.string(),
+  context: z.string().optional(),
+});
+
+export type DetectedCitation = z.infer<typeof detectedCitationSchema>;
+
 export const uploadResponseSchema = z.object({
   success: z.boolean(),
   text: z.string().optional(),
   error: z.string().optional(),
   filename: z.string().optional(),
+  citations: z.array(detectedCitationSchema).optional(),
 });
 
 export type UploadResponse = z.infer<typeof uploadResponseSchema>;
