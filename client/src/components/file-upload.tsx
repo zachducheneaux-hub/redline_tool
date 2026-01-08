@@ -3,9 +3,10 @@ import { Upload, FileText, X, Loader2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import type { DetectedCitation } from "@shared/schema";
 
 interface FileUploadProps {
-  onTextExtracted: (text: string, filename: string) => void;
+  onTextExtracted: (text: string, filename: string, citations?: DetectedCitation[]) => void;
   isLoading: boolean;
   setIsLoading: (loading: boolean) => void;
 }
@@ -64,7 +65,7 @@ export function FileUpload({ onTextExtracted, isLoading, setIsLoading }: FileUpl
       const result = await response.json();
 
       if (result.success && result.text) {
-        onTextExtracted(result.text, result.filename || file.name);
+        onTextExtracted(result.text, result.filename || file.name, result.citations);
       } else {
         setError(result.error || "Failed to extract text from document");
       }

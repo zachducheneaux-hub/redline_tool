@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { FileText, Scale, ArrowRight, RotateCcw, Download } from "lucide-react";
+import { FileText, Scale, ArrowRight, RotateCcw, Download, Sparkles, Check, X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { FileUpload } from "@/components/file-upload";
 import { TextInputPanel } from "@/components/text-input-panel";
@@ -12,7 +14,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { UscLookup } from "@/components/uscode-lookup";
 import { UscBrowser } from "@/components/usc-browser";
 import { apiRequest } from "@/lib/queryClient";
-import type { ComparisonResult } from "@shared/schema";
+import type { ComparisonResult, DetectedCitation } from "@shared/schema";
 
 export default function Home() {
   const { toast } = useToast();
@@ -23,6 +25,11 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState("input");
   const [comparisonResult, setComparisonResult] = useState<ComparisonResult | null>(null);
   const [originalCitation, setOriginalCitation] = useState<string | null>(null);
+  
+  // Citation detection state
+  const [detectedCitations, setDetectedCitations] = useState<DetectedCitation[]>([]);
+  const [selectedCitations, setSelectedCitations] = useState<Set<string>>(new Set());
+  const [isFetchingStatutes, setIsFetchingStatutes] = useState(false);
 
   const compareMutation = useMutation({
     mutationFn: async () => {
@@ -61,13 +68,100 @@ export default function Home() {
     },
   });
 
-  const handleTextExtracted = (text: string, filename: string) => {
+  const handleTextExtracted = (text: string, filename: string, citations?: DetectedCitation[]) => {
     setProposedText(text);
     setProposedFilename(filename);
-    toast({
-      title: "Document processed",
-      description: `Successfully extracted text from ${filename}`,
-    });
+    
+    // Handle detected citations
+    if (citations && citations.length > 0) {
+      setDetectedCitations(citations);
+      // Select all by default
+      setSelectedCitations(new Set(citations.map(c => `${c.title}-${c.section}`)));
+      toast({
+        title: "Document processed",
+        description: `Found ${citations.length} statute reference${citations.length > 1 ? 's' : ''} in ${filename}`,
+      });
+    } else {
+      setDetectedCitations([]);
+      setSelectedCitations(new Set());
+      toast({
+        title: "Document processed",
+        description: `Successfully extracted text from ${filename}`,
+      });
+    }
+  };
+
+  const toggleCitation = (citation: DetectedCitation) => {
+    const key = `${citation.title}-${citation.section}`;
+    const newSelected = new Set(selectedCitations);
+    if (newSelected.has(key)) {
+      newSelected.delete(key);
+    } else {
+      newSelected.add(key);
+    }
+    setSelectedCitations(newSelected);
+  };
+
+  const fetchSelectedStatutes = async () => {
+    const selected = detectedCitations.filter(c => 
+      selectedCitations.has(`${c.title}-${c.section}`)
+    );
+    
+    if (selected.length === 0) {
+      toast({
+        title: "No citations selected",
+        description: "Please select at least one statute reference to fetch",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsFetchingStatutes(true);
+    try {
+      const response = await apiRequest("POST", "/api/uscode/batch-lookup", {
+        citations: selected.map(c => ({ title: c.title, section: c.section })),
+      });
+      const result = await response.json();
+
+      if (result.success && result.combinedText) {
+        setOriginalText(result.combinedText);
+        // Find first successful result for citation label
+        const successfulResult = result.results?.find((r: any) => r.text);
+        setOriginalCitation(
+          result.successCount === 1 
+            ? successfulResult?.citation 
+            : `${result.successCount} sections`
+        );
+        
+        // Clear the detection panel
+        setDetectedCitations([]);
+        setSelectedCitations(new Set());
+        
+        toast({
+          title: "Statutes fetched",
+          description: `Successfully retrieved ${result.successCount} of ${selected.length} section${selected.length > 1 ? 's' : ''}`,
+        });
+      } else {
+        toast({
+          title: "Fetch failed",
+          description: result.error || "Could not retrieve statute text",
+          variant: "destructive",
+        });
+      }
+    } catch (error: any) {
+      toast({
+        title: "Fetch failed",
+        description: error.message || "Could not retrieve statute text",
+        variant: "destructive",
+      });
+    } finally {
+      setIsFetchingStatutes(false);
+    }
+  };
+
+  const dismissCitations = () => {
+    setDetectedCitations([]);
+    setSelectedCitations(new Set());
   };
 
   const handleCompare = () => {
@@ -97,6 +191,8 @@ export default function Home() {
     setOriginalCitation(null);
     setComparisonResult(null);
     setActiveTab("input");
+    setDetectedCitations([]);
+    setSelectedCitations(new Set());
   };
 
   const handleStatuteFound = (text: string, citation: string) => {
@@ -274,6 +370,88 @@ export default function Home() {
                     />
                   </CardContent>
                 </Card>
+
+                {detectedCitations.length > 0 && (
+                  <Card className="border-primary/50 bg-primary/5">
+                    <CardHeader className="pb-2">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-primary" />
+                          <CardTitle className="text-sm">Detected Statute References</CardTitle>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={dismissCitations}
+                          data-testid="button-dismiss-citations"
+                        >
+                          <X className="w-4 h-4" />
+                        </Button>
+                      </div>
+                      <CardDescription className="text-xs">
+                        Select which statutes to fetch automatically for comparison
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="pt-0">
+                      <div className="space-y-2 mb-4">
+                        {detectedCitations.map((citation) => {
+                          const key = `${citation.title}-${citation.section}`;
+                          const isSelected = selectedCitations.has(key);
+                          return (
+                            <div
+                              key={key}
+                              className="flex items-start gap-3 p-2 rounded-md hover-elevate cursor-pointer"
+                              onClick={() => toggleCitation(citation)}
+                              data-testid={`citation-item-${key}`}
+                            >
+                              <Checkbox
+                                checked={isSelected}
+                                onClick={(e) => e.stopPropagation()}
+                                onCheckedChange={() => toggleCitation(citation)}
+                                data-testid={`checkbox-citation-${key}`}
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <Badge variant="secondary" className="text-xs">
+                                    {citation.citation}
+                                  </Badge>
+                                </div>
+                                {citation.context && (
+                                  <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
+                                    {citation.context}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t">
+                        <span className="text-xs text-muted-foreground">
+                          {selectedCitations.size} of {detectedCitations.length} selected
+                        </span>
+                        <Button
+                          size="sm"
+                          onClick={fetchSelectedStatutes}
+                          disabled={selectedCitations.size === 0 || isFetchingStatutes}
+                          data-testid="button-fetch-statutes"
+                        >
+                          {isFetchingStatutes ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Fetching...
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-4 h-4 mr-2" />
+                              Fetch & Compare
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
 
                 <TextInputPanel
                   title="Proposed Text"
