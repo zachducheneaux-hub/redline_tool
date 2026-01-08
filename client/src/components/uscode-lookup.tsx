@@ -77,9 +77,21 @@ export function UscLookup({ onStatuteFound }: UscLookupProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <BookOpen className="w-4 h-4" />
-        <span>Look up U.S. Federal Code</span>
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <BookOpen className="w-4 h-4" />
+          <span>Look up U.S. Federal Code</span>
+        </div>
+        <a 
+          href="https://www.law.cornell.edu/uscode/text"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+          data-testid="link-cornell-lii"
+        >
+          cornell.law.edu
+          <ExternalLink className="w-3 h-3" />
+        </a>
       </div>
       
       <div className="flex flex-wrap items-end gap-3">
