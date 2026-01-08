@@ -13,14 +13,14 @@ interface RedlineViewerProps {
 export function RedlineViewer({ diff, addedCount, removedCount }: RedlineViewerProps) {
   const renderedDiff = useMemo(() => {
     if (!diff || diff.length === 0) {
-      return <span className="text-muted-foreground">No differences found.</span>;
+      return <span className="text-gray-500">No differences found.</span>;
     }
     return diff.map((segment, index) => {
       if (segment.removed) {
         return (
           <span
             key={index}
-            className="bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 line-through"
+            className="text-red-600 line-through"
             data-testid={`diff-removed-${index}`}
           >
             {segment.value}
@@ -31,7 +31,7 @@ export function RedlineViewer({ diff, addedCount, removedCount }: RedlineViewerP
         return (
           <span
             key={index}
-            className="bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 underline underline-offset-2"
+            className="text-green-600"
             data-testid={`diff-added-${index}`}
           >
             {segment.value}
@@ -39,7 +39,7 @@ export function RedlineViewer({ diff, addedCount, removedCount }: RedlineViewerP
         );
       }
       return (
-        <span key={index} data-testid={`diff-unchanged-${index}`}>
+        <span key={index} className="text-black" data-testid={`diff-unchanged-${index}`}>
           {segment.value}
         </span>
       );
@@ -53,13 +53,13 @@ export function RedlineViewer({ diff, addedCount, removedCount }: RedlineViewerP
         <div className="flex items-center gap-2">
           <Badge
             variant="outline"
-            className="bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 border-green-200 dark:border-green-800"
+            className="bg-green-50 text-green-700 border-green-200"
           >
             +{addedCount} additions
           </Badge>
           <Badge
             variant="outline"
-            className="bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800"
+            className="bg-red-50 text-red-700 border-red-200"
           >
             -{removedCount} deletions
           </Badge>
@@ -68,17 +68,16 @@ export function RedlineViewer({ diff, addedCount, removedCount }: RedlineViewerP
       <CardContent className="flex-1 pt-4 overflow-hidden">
         <div className="mb-4 flex items-center gap-4 text-sm">
           <div className="flex items-center gap-2">
-            <span className="w-4 h-4 rounded bg-red-100 dark:bg-red-900/30 border border-red-200 dark:border-red-800" />
-            <span className="text-muted-foreground">Deleted text</span>
+            <span className="text-red-600 line-through">Deleted text</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="w-4 h-4 rounded bg-green-100 dark:bg-green-900/30 border border-green-200 dark:border-green-800" />
-            <span className="text-muted-foreground">Added text</span>
+            <span className="text-green-600">Added text</span>
           </div>
         </div>
         <ScrollArea className="h-[calc(100%-3rem)]">
           <div
-            className="font-mono text-sm leading-relaxed whitespace-pre-wrap pr-4"
+            className="bg-white p-6 rounded-md border text-base leading-relaxed whitespace-pre-wrap pr-4"
+            style={{ fontFamily: "'Times New Roman', Times, serif" }}
             data-testid="redline-content"
           >
             {renderedDiff}
