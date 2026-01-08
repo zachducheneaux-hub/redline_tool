@@ -315,6 +315,99 @@ export async function registerRoutes(
   // Cache for title contents
   const titleContentsCache: Map<string, { items: any[]; titleName: string; timestamp: number }> = new Map();
 
+  // U.S. Code path contents endpoint - handles any path depth
+  app.get("/api/uscode/path/*", async (req, res) => {
+    try {
+      const pathParts = (req.params as Record<string, string>)[0]; // e.g., "42/chapter-1"
+      const cacheKey = pathParts;
+      
+      // Check cache
+      const cached = titleContentsCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+        return res.json({
+          success: true,
+          path: pathParts,
+          titleName: cached.titleName,
+          items: cached.items,
+        });
+      }
+
+      log(`Fetching contents for path: ${pathParts}...`);
+      const url = `https://www.law.cornell.edu/uscode/text/${pathParts}`;
+      const response = await fetch(url);
+      
+      if (!response.ok) {
+        if (response.status === 404) {
+          return res.status(404).json({
+            success: false,
+            error: `Path ${pathParts} not found`,
+          });
+        }
+        throw new Error(`Failed to fetch: ${response.status}`);
+      }
+
+      const html = await response.text();
+      const $ = cheerio.load(html);
+      
+      const titleName = $('h1.title, #page_title').first().text().trim();
+      const items: Array<{ label: string; href: string; type: string; path: string }> = [];
+      
+      // Parse links to child items
+      $('a[href*="/uscode/text/"]').each((_i, el) => {
+        const $el = $(el);
+        const href = $el.attr("href") || "";
+        const text = $el.text().trim();
+        
+        if (!text || text.toLowerCase().includes("prev") || text.toLowerCase().includes("next")) {
+          return;
+        }
+        
+        // Extract path from href
+        const pathMatch = href.match(/\/uscode\/text\/(.+)$/);
+        if (!pathMatch) return;
+        
+        const itemPath = pathMatch[1];
+        
+        // Skip if it's not a child of current path (for title pages, skip other titles)
+        if (!itemPath.startsWith(pathParts.split('/')[0])) return;
+        
+        let type = "section";
+        const lowerText = text.toLowerCase();
+        if (lowerText.includes("chapter")) type = "chapter";
+        else if (lowerText.includes("subchapter")) type = "subchapter";
+        else if (lowerText.includes("part ")) type = "part";
+        else if (text.match(/^§\s*\d+/)) type = "section";
+        
+        const fullHref = href.startsWith("http") ? href : `https://www.law.cornell.edu${href}`;
+        
+        if (!items.some(item => item.path === itemPath)) {
+          items.push({
+            label: text,
+            href: fullHref,
+            type,
+            path: itemPath,
+          });
+        }
+      });
+
+      titleContentsCache.set(cacheKey, { items, titleName, timestamp: Date.now() });
+      log(`Fetched ${items.length} items for path ${pathParts}`);
+
+      return res.json({
+        success: true,
+        path: pathParts,
+        titleName,
+        items,
+      });
+    } catch (error: any) {
+      log(`Path contents fetch error: ${error.message}`);
+      return res.status(500).json({
+        success: false,
+        error: error.message || "Failed to fetch path contents",
+      });
+    }
+  });
+
   // U.S. Code title contents endpoint
   app.get("/api/uscode/title/:titleNumber", async (req, res) => {
     try {
