@@ -43,6 +43,22 @@ export const compareRequestSchema = z.object({
 
 export type CompareRequest = z.infer<typeof compareRequestSchema>;
 
+export const uscLookupRequestSchema = z.object({
+  title: z.string().min(1, "Title number is required"),
+  section: z.string().min(1, "Section number is required"),
+});
+
+export type UscLookupRequest = z.infer<typeof uscLookupRequestSchema>;
+
+export const uscLookupResponseSchema = z.object({
+  success: z.boolean(),
+  text: z.string().optional(),
+  citation: z.string().optional(),
+  error: z.string().optional(),
+});
+
+export type UscLookupResponse = z.infer<typeof uscLookupResponseSchema>;
+
 export const users = {} as any;
 export const insertUserSchema = z.object({
   username: z.string(),

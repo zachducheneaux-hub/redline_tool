@@ -9,6 +9,7 @@ import { FileUpload } from "@/components/file-upload";
 import { TextInputPanel } from "@/components/text-input-panel";
 import { RedlineViewer } from "@/components/redline-viewer";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { UscLookup } from "@/components/uscode-lookup";
 import { apiRequest } from "@/lib/queryClient";
 import type { ComparisonResult } from "@shared/schema";
 
@@ -20,6 +21,7 @@ export default function Home() {
   const [isUploading, setIsUploading] = useState(false);
   const [activeTab, setActiveTab] = useState("input");
   const [comparisonResult, setComparisonResult] = useState<ComparisonResult | null>(null);
+  const [originalCitation, setOriginalCitation] = useState<string | null>(null);
 
   const compareMutation = useMutation({
     mutationFn: async () => {
@@ -91,8 +93,14 @@ export default function Home() {
     setOriginalText("");
     setProposedText("");
     setProposedFilename(null);
+    setOriginalCitation(null);
     setComparisonResult(null);
     setActiveTab("input");
+  };
+
+  const handleStatuteFound = (text: string, citation: string) => {
+    setOriginalText(text);
+    setOriginalCitation(citation);
   };
 
   const handleDownload = () => {
@@ -217,12 +225,22 @@ export default function Home() {
           <TabsContent value="input" className="space-y-6 mt-0">
             <div className="grid lg:grid-cols-2 gap-6">
               <div className="space-y-4">
+                <Card className="mb-4">
+                  <CardContent className="p-4">
+                    <UscLookup onStatuteFound={handleStatuteFound} />
+                  </CardContent>
+                </Card>
+                
                 <TextInputPanel
                   title="Current Statute"
-                  description="Paste the existing statutory text that will be modified"
+                  description="Look up a statute above or paste the existing statutory text"
                   placeholder="Enter or paste the current statutory language here..."
                   value={originalText}
-                  onChange={setOriginalText}
+                  onChange={(text) => {
+                    setOriginalText(text);
+                    if (originalCitation) setOriginalCitation(null);
+                  }}
+                  badge={originalCitation || undefined}
                   testId="textarea-original"
                 />
               </div>

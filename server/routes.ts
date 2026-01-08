@@ -3,7 +3,8 @@ import { createServer, type Server } from "http";
 import multer from "multer";
 import * as Diff from "diff";
 import { createRequire } from "module";
-import { compareRequestSchema } from "@shared/schema";
+import * as cheerio from "cheerio";
+import { compareRequestSchema, uscLookupRequestSchema } from "@shared/schema";
 import { log } from "./index";
 
 // Use createRequire for CommonJS modules in ESM context
@@ -116,6 +117,136 @@ export async function registerRoutes(
       return res.status(500).json({
         success: false,
         error: error.message || "Failed to process document",
+      });
+    }
+  });
+
+  // U.S. Code lookup endpoint
+  app.post("/api/uscode/lookup", async (req, res) => {
+    try {
+      const parseResult = uscLookupRequestSchema.safeParse(req.body);
+
+      if (!parseResult.success) {
+        return res.status(400).json({
+          success: false,
+          error: parseResult.error.errors[0]?.message || "Invalid request",
+        });
+      }
+
+      const { title, section } = parseResult.data;
+      
+      // Clean up title and section - remove any non-numeric prefixes
+      const cleanTitle = title.replace(/[^\d]/g, '');
+      const cleanSection = section.trim();
+      
+      if (!cleanTitle) {
+        return res.status(400).json({
+          success: false,
+          error: "Please enter a valid title number (e.g., 42)",
+        });
+      }
+
+      // Cornell LII URL format
+      const url = `https://www.law.cornell.edu/uscode/text/${cleanTitle}/${cleanSection}`;
+      
+      log(`Fetching U.S. Code: Title ${cleanTitle}, Section ${cleanSection}`);
+
+      const response = await fetch(url);
+      
+      if (!response.ok) {
+        if (response.status === 404) {
+          return res.status(404).json({
+            success: false,
+            error: `Could not find ${cleanTitle} U.S.C. § ${cleanSection}. Please check the title and section numbers.`,
+          });
+        }
+        throw new Error(`Failed to fetch statute: ${response.status}`);
+      }
+
+      const html = await response.text();
+      
+      // Use cheerio for robust HTML parsing
+      const $ = cheerio.load(html);
+      
+      // Extract the title
+      let statuteTitle = $('h1.title, #page_title').first().text().trim();
+      
+      // Extract statute text from the main content area
+      // Cornell LII structure: div.text > div.section > div.content contains the statute
+      let statuteText = "";
+      
+      // Try the text container first (contains the entire statute)
+      const textDiv = $('div.text').first();
+      if (textDiv.length) {
+        // Get the section content, excluding sourceCredit
+        const sectionDiv = textDiv.find('.section').first();
+        if (sectionDiv.length) {
+          // Clone and remove the sourceCredit before getting text
+          const clone = sectionDiv.clone();
+          clone.find('.sourceCredit').remove();
+          statuteText = clone.text().trim();
+        } else {
+          statuteText = textDiv.text().trim();
+        }
+      }
+      
+      // Fallback: try the active tab pane
+      if (!statuteText) {
+        const tabPane = $('.tab-pane.active').first();
+        if (tabPane.length) {
+          // Get text but exclude navigation
+          const clone = tabPane.clone();
+          clone.find('#prevnext, .sourceCredit').remove();
+          const textContent = clone.find('.text').first();
+          if (textContent.length) {
+            statuteText = textContent.text().trim();
+          } else {
+            statuteText = clone.text().trim();
+          }
+        }
+      }
+      
+      // Fallback: try getting all .content divs within the section
+      if (!statuteText) {
+        const section = $('.section').first();
+        if (section.length) {
+          const clone = section.clone();
+          clone.find('.sourceCredit').remove();
+          statuteText = clone.text().trim();
+        }
+      }
+      
+      // Clean up whitespace
+      statuteText = statuteText
+        .replace(/\n\s*\n\s*\n/g, '\n\n')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+
+      if (!statuteText || statuteText.length < 20) {
+        return res.status(404).json({
+          success: false,
+          error: `Could not extract text for ${cleanTitle} U.S.C. § ${cleanSection}. The section may not exist or the format has changed.`,
+        });
+      }
+
+      // Prepend title if available
+      const citation = `${cleanTitle} U.S.C. § ${cleanSection}`;
+      const fullText = statuteTitle 
+        ? `${statuteTitle}\n\n${statuteText}` 
+        : statuteText;
+        
+      log(`Successfully fetched ${citation} (${fullText.length} characters)`);
+
+      return res.json({
+        success: true,
+        text: fullText,
+        citation,
+      });
+    } catch (error: any) {
+      log(`U.S. Code lookup error: ${error.message}`);
+      return res.status(500).json({
+        success: false,
+        error: error.message || "Failed to fetch statute",
       });
     }
   });
