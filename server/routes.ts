@@ -429,11 +429,11 @@ export async function registerRoutes(
       const successful = results.filter(r => r.text).length;
       log(`Batch lookup complete: ${successful}/${citations.length} successful`);
 
-      // Combine all successful texts into one
-      const combinedText = results
-        .filter(r => r.text)
-        .map(r => `=== ${r.citation} ===\n\n${r.text}`)
-        .join('\n\n---\n\n');
+      // Combine all successful texts into one (without artificial headers that would show as deletions)
+      const successfulResults = results.filter(r => r.text);
+      const combinedText = successfulResults.length === 1
+        ? successfulResults[0].text  // Single statute: just use the text directly
+        : successfulResults.map(r => r.text).join('\n\n');
 
       return res.json({
         success: true,
