@@ -295,17 +295,14 @@ export async function registerRoutes(
         });
       }
 
-      // Prepend title if available
+      // Return just the statute body text (without page title that would show as "deleted" in redlines)
       const citation = `${cleanTitle} U.S.C. § ${cleanSection}`;
-      const fullText = statuteTitle 
-        ? `${statuteTitle}\n\n${statuteText}` 
-        : statuteText;
         
-      log(`Successfully fetched ${citation} (${fullText.length} characters)`);
+      log(`Successfully fetched ${citation} (${statuteText.length} characters)`);
 
       return res.json({
         success: true,
-        text: fullText,
+        text: statuteText,
         citation,
       });
     } catch (error: any) {
@@ -399,14 +396,13 @@ export async function registerRoutes(
             .trim();
 
           if (statuteText && statuteText.length >= 20) {
-            const fullText = statuteTitle 
-              ? `${statuteTitle}\n\n${statuteText}` 
-              : statuteText;
+            // Don't prepend page title - just use the statute body text
+            // This prevents titles from showing as "deleted" in redlines
             results.push({
               title: cleanTitle,
               section: cleanSection,
               citation: `${cleanTitle} U.S.C. § ${cleanSection}`,
-              text: fullText,
+              text: statuteText,
             });
           } else {
             results.push({
