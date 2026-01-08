@@ -4,7 +4,7 @@ import multer from "multer";
 import * as Diff from "diff";
 import { createRequire } from "module";
 import * as cheerio from "cheerio";
-import { compareRequestSchema, uscLookupRequestSchema } from "@shared/schema";
+import { compareRequestSchema, uscLookupRequestSchema, type UscTitle, type UscTitlesResponse, type UscTitleContentsResponse } from "@shared/schema";
 import { log } from "./index";
 
 // Use createRequire for CommonJS modules in ESM context
@@ -248,6 +248,162 @@ export async function registerRoutes(
         success: false,
         error: error.message || "Failed to fetch statute",
       });
+    }
+  });
+
+  // Cache for U.S. Code titles list
+  let titlesCache: { titles: UscTitle[]; timestamp: number } | null = null;
+  const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
+
+  // U.S. Code titles list endpoint
+  app.get("/api/uscode/titles", async (_req, res) => {
+    try {
+      // Check cache
+      if (titlesCache && Date.now() - titlesCache.timestamp < CACHE_TTL) {
+        return res.json({ success: true, titles: titlesCache.titles });
+      }
+
+      log("Fetching U.S. Code titles from Cornell LII...");
+      const response = await fetch("https://www.law.cornell.edu/uscode/text");
+      
+      if (!response.ok) {
+        throw new Error(`Failed to fetch titles: ${response.status}`);
+      }
+
+      const html = await response.text();
+      const $ = cheerio.load(html);
+      
+      const titles: UscTitle[] = [];
+      
+      // Parse title links from the page
+      $('a[href*="/uscode/text/"]').each((_i, el) => {
+        const $el = $(el);
+        const href = $el.attr("href") || "";
+        const text = $el.text().trim();
+        
+        // Match pattern like "TITLE 1 - GENERAL PROVISIONS"
+        const match = text.match(/^TITLE\s+(\d+[a-zA-Z]?)\s*[-–]\s*(.+)$/i);
+        if (match) {
+          const number = match[1];
+          const name = match[2].trim();
+          titles.push({
+            number,
+            name,
+            href: href.startsWith("http") ? href : `https://www.law.cornell.edu${href}`,
+          });
+        }
+      });
+
+      if (titles.length === 0) {
+        throw new Error("Could not parse titles from Cornell LII");
+      }
+
+      // Cache the results
+      titlesCache = { titles, timestamp: Date.now() };
+      log(`Fetched ${titles.length} U.S. Code titles`);
+
+      return res.json({ success: true, titles } as UscTitlesResponse);
+    } catch (error: any) {
+      log(`Titles fetch error: ${error.message}`);
+      return res.status(500).json({
+        success: false,
+        error: error.message || "Failed to fetch titles",
+      } as UscTitlesResponse);
+    }
+  });
+
+  // Cache for title contents
+  const titleContentsCache: Map<string, { items: any[]; titleName: string; timestamp: number }> = new Map();
+
+  // U.S. Code title contents endpoint
+  app.get("/api/uscode/title/:titleNumber", async (req, res) => {
+    try {
+      const { titleNumber } = req.params;
+      const cleanTitle = titleNumber.replace(/[^\d]/g, '') || titleNumber;
+      
+      // Check cache
+      const cached = titleContentsCache.get(cleanTitle);
+      if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+        return res.json({
+          success: true,
+          titleNumber: cleanTitle,
+          titleName: cached.titleName,
+          items: cached.items,
+        });
+      }
+
+      log(`Fetching contents for Title ${cleanTitle}...`);
+      const url = `https://www.law.cornell.edu/uscode/text/${cleanTitle}`;
+      const response = await fetch(url);
+      
+      if (!response.ok) {
+        if (response.status === 404) {
+          return res.status(404).json({
+            success: false,
+            error: `Title ${cleanTitle} not found`,
+          });
+        }
+        throw new Error(`Failed to fetch title: ${response.status}`);
+      }
+
+      const html = await response.text();
+      const $ = cheerio.load(html);
+      
+      // Get title name
+      const titleName = $('h1.title, #page_title').first().text().trim();
+      
+      const items: Array<{ label: string; href: string; type: string }> = [];
+      
+      // Parse the table of contents - look for section links within this title
+      // Cornell structure varies: some titles have chapters, some have parts, some go directly to sections
+      
+      // First try to get chapters or parts
+      $('a[href*="/uscode/text/' + cleanTitle + '/"]').each((_i, el) => {
+        const $el = $(el);
+        const href = $el.attr("href") || "";
+        const text = $el.text().trim();
+        
+        // Skip navigation links and empty
+        if (!text || text.toLowerCase().includes("prev") || text.toLowerCase().includes("next")) {
+          return;
+        }
+        
+        // Determine type based on text content
+        let type = "section";
+        const lowerText = text.toLowerCase();
+        if (lowerText.includes("chapter")) type = "chapter";
+        else if (lowerText.includes("subchapter")) type = "subchapter";
+        else if (lowerText.includes("part")) type = "part";
+        else if (text.match(/^§\s*\d+/)) type = "section";
+        
+        const fullHref = href.startsWith("http") ? href : `https://www.law.cornell.edu${href}`;
+        
+        // Avoid duplicates
+        if (!items.some(item => item.href === fullHref)) {
+          items.push({
+            label: text,
+            href: fullHref,
+            type,
+          });
+        }
+      });
+
+      // Cache results
+      titleContentsCache.set(cleanTitle, { items, titleName, timestamp: Date.now() });
+      log(`Fetched ${items.length} items for Title ${cleanTitle}`);
+
+      return res.json({
+        success: true,
+        titleNumber: cleanTitle,
+        titleName,
+        items,
+      } as UscTitleContentsResponse);
+    } catch (error: any) {
+      log(`Title contents fetch error: ${error.message}`);
+      return res.status(500).json({
+        success: false,
+        error: error.message || "Failed to fetch title contents",
+      } as UscTitleContentsResponse);
     }
   });
 

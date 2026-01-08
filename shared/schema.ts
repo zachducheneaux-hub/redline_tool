@@ -59,6 +59,44 @@ export const uscLookupResponseSchema = z.object({
 
 export type UscLookupResponse = z.infer<typeof uscLookupResponseSchema>;
 
+// USC Browser types for hierarchical navigation
+export interface UscNode {
+  id: string;
+  label: string;
+  type: "title" | "chapter" | "subchapter" | "part" | "section";
+  href: string;
+}
+
+export const uscTitleSchema = z.object({
+  number: z.string(),
+  name: z.string(),
+  href: z.string(),
+});
+
+export type UscTitle = z.infer<typeof uscTitleSchema>;
+
+export const uscTitlesResponseSchema = z.object({
+  success: z.boolean(),
+  titles: z.array(uscTitleSchema).optional(),
+  error: z.string().optional(),
+});
+
+export type UscTitlesResponse = z.infer<typeof uscTitlesResponseSchema>;
+
+export const uscTitleContentsResponseSchema = z.object({
+  success: z.boolean(),
+  titleNumber: z.string().optional(),
+  titleName: z.string().optional(),
+  items: z.array(z.object({
+    label: z.string(),
+    href: z.string(),
+    type: z.string(),
+  })).optional(),
+  error: z.string().optional(),
+});
+
+export type UscTitleContentsResponse = z.infer<typeof uscTitleContentsResponseSchema>;
+
 export const users = {} as any;
 export const insertUserSchema = z.object({
   username: z.string(),
