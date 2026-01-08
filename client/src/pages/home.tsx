@@ -10,6 +10,7 @@ import { TextInputPanel } from "@/components/text-input-panel";
 import { RedlineViewer } from "@/components/redline-viewer";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UscLookup } from "@/components/uscode-lookup";
+import { UscBrowser } from "@/components/usc-browser";
 import { apiRequest } from "@/lib/queryClient";
 import type { ComparisonResult } from "@shared/schema";
 
@@ -227,7 +228,22 @@ export default function Home() {
               <div className="space-y-4">
                 <Card className="mb-4">
                   <CardContent className="p-4">
-                    <UscLookup onStatuteFound={handleStatuteFound} />
+                    <Tabs defaultValue="search" className="space-y-4">
+                      <TabsList className="grid w-full grid-cols-2">
+                        <TabsTrigger value="search" data-testid="tab-search">
+                          Search
+                        </TabsTrigger>
+                        <TabsTrigger value="browse" data-testid="tab-browse">
+                          Browse
+                        </TabsTrigger>
+                      </TabsList>
+                      <TabsContent value="search" className="mt-0">
+                        <UscLookup onStatuteFound={handleStatuteFound} />
+                      </TabsContent>
+                      <TabsContent value="browse" className="mt-0">
+                        <UscBrowser onStatuteFound={handleStatuteFound} />
+                      </TabsContent>
+                    </Tabs>
                   </CardContent>
                 </Card>
                 
