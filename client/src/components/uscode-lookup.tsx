@@ -17,6 +17,13 @@ export function UscLookup({ onStatuteFound }: UscLookupProps) {
   const [title, setTitle] = useState("");
   const [section, setSection] = useState("");
 
+  const getCornellUrl = () => {
+    if (title.trim() && section.trim()) {
+      return `https://www.law.cornell.edu/uscode/text/${title.trim()}/${section.trim()}`;
+    }
+    return "https://www.law.cornell.edu/uscode/text";
+  };
+
   const lookupMutation = useMutation({
     mutationFn: async () => {
       const response = await apiRequest("POST", "/api/uscode/lookup", {
@@ -143,19 +150,26 @@ export function UscLookup({ onStatuteFound }: UscLookupProps) {
             </>
           )}
         </Button>
+        
+        <Button
+          variant="outline"
+          asChild
+          className="gap-2"
+          data-testid="button-open-cornell"
+        >
+          <a 
+            href={getCornellUrl()} 
+            target="_blank" 
+            rel="noopener noreferrer"
+          >
+            <ExternalLink className="w-4 h-4" />
+            Browse Cornell
+          </a>
+        </Button>
       </div>
       
       <p className="text-xs text-muted-foreground">
-        Enter a title and section number to fetch the current statute text from the U.S. Code.
-        <a 
-          href="https://www.law.cornell.edu/uscode/text" 
-          target="_blank" 
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 ml-1 text-primary hover:underline"
-        >
-          Browse titles
-          <ExternalLink className="w-3 h-3" />
-        </a>
+        Enter a title and section to fetch statute text, or click "Browse Cornell" to explore the U.S. Code directly.
       </p>
     </div>
   );
